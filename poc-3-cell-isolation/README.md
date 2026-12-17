@@ -34,58 +34,66 @@ The POC applies two independent security layers:
 
 ---
 
-## 3. Deployment approach by operating system
+## 3. Prerequisites and installation
 
-Docker Desktop is **not** required. Use the Docker Engine CLI and daemon with the following local runtime setup:
+This section lists the software needed, explains where to open the terminal, and provides installation and verification commands. Complete the steps in order. Do not install Kubernetes tools until the container runtime works.
 
-| Operating system | Recommended setup | Where commands run |
+### 3.1 Software required
+
+| Software | Why this POC needs it | How to verify |
 |---|---|---|
-| Windows 10/11 | WSL2 Ubuntu + Docker Engine inside Ubuntu | Ubuntu/WSL terminal |
-| Ubuntu Linux | Docker Engine from Docker's official APT repository | Linux terminal |
-| Debian Linux | Docker Engine from Docker's official Debian APT repository | Linux terminal |
-| macOS (Intel or Apple Silicon) | Homebrew + Docker CLI + Colima | macOS Terminal |
+| Linux environment | Runs the local Kubernetes tools | `cat /etc/os-release` |
+| Docker Engine + Docker CLI, or Docker-compatible runtime | Runs the kind Kubernetes nodes | `docker version` |
+| kubectl | Creates and inspects Kubernetes resources | `kubectl version --client` |
+| kind | Creates the local Kubernetes cluster | `kind version` |
+| istioctl | Installs and checks Istio | `istioctl version --remote=false` |
+| Calico CNI | Enforces Kubernetes NetworkPolicy in kind | `kubectl get pods -n calico-system` (after installation) |
+| Internet connection | Downloads packages, images and Kubernetes components | Required during setup |
 
-The Kubernetes tools (`kubectl`, `kind`, `istioctl`) are installed in the same environment where the Docker CLI is configured. On Windows, that means inside WSL2 Ubuntu, not in a separate PowerShell session.
+You do not need a cloud account, a paid Kubernetes service, or Docker Desktop.
 
-### 3.1 Windows 10/11 — WSL2 and Docker Engine
+### 3.2 Choose the correct terminal
 
-Open **PowerShell as Administrator**.
+| Computer | Open this terminal | Run the installation commands there |
+|---|---|---|
+| Windows 10/11 | Ubuntu 24.04 terminal inside WSL2 | All Linux commands in this README |
+| Ubuntu Linux | Terminal | All Linux commands in this README |
+| Debian Linux | Terminal | Debian-specific Docker setup, then Linux Kubernetes-tool commands |
+| macOS | Terminal | Homebrew and Colima commands; use the macOS tool-install commands below |
 
-Check Windows and WSL:
+**Windows users:** Do not run the Linux commands in PowerShell or Command Prompt. Open the Ubuntu application after WSL2 is installed. The rest of this README assumes commands are run inside that Ubuntu terminal.
 
-```powershell
-winver
-wsl --version
-wsl --status
-```
+### 3.3 Windows 10/11 — install WSL2 Ubuntu
 
-If WSL2 is not installed, install Ubuntu:
+Open **PowerShell as Administrator** and run:
 
 ```powershell
 wsl --install -d Ubuntu-24.04
 ```
 
-Restart Windows if requested. Open **Ubuntu 24.04** from the Start menu, create the Linux username/password, then run all remaining Windows POC commands inside that Ubuntu terminal.
+Restart Windows if prompted. Open **Ubuntu 24.04** from the Start menu and create your Linux username and password.
 
-Check the Linux environment:
+In the Ubuntu terminal, confirm the environment:
 
 ```bash
 cat /etc/os-release
 uname -m
 ```
 
-Install Docker Engine inside WSL2 Ubuntu.
+Continue with the Docker Engine instructions in Section 3.4. Do not install Docker Desktop for this setup.
 
-Follow these steps in the Ubuntu terminal. Copy and run each command block in order.
+### 3.4 Install Docker Engine on Ubuntu or WSL2 Ubuntu
 
-**Step 1 — Update Ubuntu's package list and install the required tools:**
+Run each numbered step in the Ubuntu terminal. These commands configure Docker's official Ubuntu package repository and install the Docker Engine, CLI, container runtime and plugins.
+
+**Step 1 — Update Ubuntu and install the tools needed to add the Docker repository:**
 
 ```bash
 sudo apt update
 sudo apt install -y ca-certificates curl
 ```
 
-**Step 2 — Add Docker's official signing key:**
+**Step 2 — Create the keyring directory and download Docker's signing key:**
 
 ```bash
 sudo install -m 0755 -d /etc/apt/keyrings
@@ -93,9 +101,9 @@ sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyring
 sudo chmod a+r /etc/apt/keyrings/docker.asc
 ```
 
-**Step 3 — Add Docker's official software repository:**
+**Step 3 — Add Docker's official Ubuntu package repository:**
 
-Copy this complete block and paste it into Ubuntu:
+Copy and run this entire block:
 
 ```bash
 echo "Types: deb
@@ -106,7 +114,7 @@ Architectures: $(dpkg --print-architecture)
 Signed-By: /etc/apt/keyrings/docker.asc" | sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null
 ```
 
-**Step 4 — Refresh the package list so Ubuntu can find Docker:**
+**Step 4 — Refresh the package list to include Docker packages:**
 
 ```bash
 sudo apt update
@@ -118,131 +126,57 @@ sudo apt update
 sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 ```
 
-Wait for the installation to finish before moving to the next step.
+**Step 6 — Start Docker:**
 
-Start Docker:
+For a standard Ubuntu installation:
+
+```bash
+sudo systemctl enable --now docker
+```
+
+If WSL reports that systemd is not running, start the service for the current WSL session:
 
 ```bash
 sudo service docker start
 ```
 
-If the WSL distribution uses systemd, this also works:
-
-```bash
-sudo systemctl enable --now docker
-```
-
-Verify:
+**Step 7 — Verify Docker is installed and running:**
 
 ```bash
 docker --version
 docker compose version
-docker buildx version
+sudo docker version
 sudo docker info
 sudo docker run --rm hello-world
 ```
 
-For the first POC run, use `sudo docker` for Docker commands if the Linux user is not configured for Docker access. Adding a user to the `docker` group grants root-equivalent privileges; do that only if the machine owner accepts the security implications.
+If Docker commands work only with `sudo`, keep using `sudo docker` in the remaining commands. Adding a user to the `docker` group grants root-equivalent privileges; do not do this unless you understand and accept that security risk.
 
-Official references:
-- https://learn.microsoft.com/windows/wsl/install
-- https://docs.docker.com/engine/install/ubuntu/
+Official instructions: https://docs.docker.com/engine/install/ubuntu/
 
-### 3.2 Ubuntu Linux — Docker Engine
+### 3.5 Debian Linux — install Docker Engine
 
-Confirm the distribution and architecture:
-
-```bash
-cat /etc/os-release
-uname -m
-```
-
-Install Docker Engine using Docker's official Ubuntu repository:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y ca-certificates curl
-
-sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
-  -o /etc/apt/keyrings/docker.asc
-sudo chmod a+r /etc/apt/keyrings/docker.asc
-
-echo "Types: deb
-URIs: https://download.docker.com/linux/ubuntu
-Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
-Components: stable
-Architectures: $(dpkg --print-architecture)
-Signed-By: /etc/apt/keyrings/docker.asc" |
-  sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null
-
-sudo apt-get update
-sudo apt-get install -y docker-ce docker-ce-cli containerd.io \
-  docker-buildx-plugin docker-compose-plugin
-sudo systemctl enable --now docker
-```
-
-Verify:
-
-```bash
-docker --version
-docker compose version
-docker buildx version
-sudo systemctl status docker --no-pager
-sudo docker info
-sudo docker run --rm hello-world
-```
-
-Official reference: https://docs.docker.com/engine/install/ubuntu/
-
-### 3.3 Debian Linux — Docker Engine
-
-Do not use the Ubuntu APT repository on Debian. Follow Docker's Debian-specific installation instructions:
+Use Docker's Debian instructions, not the Ubuntu repository:
 
 https://docs.docker.com/engine/install/debian/
 
-After installation, verify:
+After installation, start and verify Docker:
 
 ```bash
+sudo systemctl enable --now docker
 docker --version
-docker compose version
-docker buildx version
-sudo systemctl status docker --no-pager
+sudo docker version
 sudo docker info
 sudo docker run --rm hello-world
 ```
 
-### 3.4 macOS — Homebrew, Docker CLI and Colima
+### 3.6 macOS — install a local container runtime
 
-Open Terminal. Check hardware and macOS:
-
-```bash
-sw_vers
-uname -m
-```
-
-Check Homebrew:
-
-```bash
-brew --version
-```
-
-If Homebrew is not installed, install it using its official installer:
-
-```bash
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-```
-
-Follow any PATH setup instructions printed by the installer. Then install the Docker CLI and Colima:
+Open **Terminal**. Install Homebrew from https://brew.sh/ if it is not already installed. Then run:
 
 ```bash
 brew update
 brew install docker colima
-```
-
-Start a local Linux VM/container runtime:
-
-```bash
 colima start --runtime docker
 ```
 
@@ -251,92 +185,110 @@ Verify:
 ```bash
 brew --version
 docker --version
-colima version
 colima status
+docker version
 docker info
 docker run --rm hello-world
 ```
 
-Colima supplies the local container runtime; Docker Desktop is not needed.
+Colima provides the local container runtime used by the Docker CLI. Official information: https://github.com/abiosoft/colima
 
-Official references:
-- https://brew.sh/
-- https://github.com/abiosoft/colima
+### 3.7 Install kubectl, kind and istioctl on Linux or WSL2
 
----
+Run these commands in the same Ubuntu/WSL terminal where Docker works.
 
-## 4. Step 1 verification gate — container runtime
-
-Do not proceed until all checks pass in the terminal where the Kubernetes tools will be installed.
+**Install kubectl:**
 
 ```bash
-docker --version
-docker info
-docker run --rm hello-world
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl
+sudo mkdir -p -m 755 /etc/apt/keyrings
+curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.32/deb/Release.key | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+sudo chmod 644 /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.32/deb/ /' | sudo tee /etc/apt/sources.list.d/kubernetes.list
+sudo chmod 644 /etc/apt/sources.list.d/kubernetes.list
+sudo apt-get update
+sudo apt-get install -y kubectl
 ```
 
-Expected evidence:
-
-- Docker client version is printed.
-- `docker info` displays a running server/engine.
-- `hello-world` prints its successful test message and exits with status 0.
-
-If using Linux or WSL with `sudo docker`, use `sudo` consistently for the Docker commands in the subsequent setup, or configure access deliberately. Do not mix rootful and rootless Docker contexts without checking which daemon kind is using.
-
----
-
-## 5. Step 2 — Install and verify Kubernetes tools
-
-Run these commands in the same terminal/environment where Docker works.
-
-### 5.1 Install kubectl
-
-Use the official Kubernetes installation instructions for your OS and CPU architecture:
-
-https://kubernetes.io/docs/tasks/tools/
-
-Verify:
+**Install kind:**
 
 ```bash
-kubectl version --client
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64) KIND_ARCH=amd64 ;;
+  aarch64|arm64) KIND_ARCH=arm64 ;;
+  *) echo "Unsupported CPU architecture: $ARCH"; exit 1 ;;
+esac
+curl -Lo ./kind "https://kind.sigs.k8s.io/dl/v0.30.0/kind-linux-$KIND_ARCH"
+chmod +x ./kind
+sudo install -o root -g root -m 0755 ./kind /usr/local/bin/kind
+rm ./kind
 ```
 
-### 5.2 Install kind
+**Install istioctl:**
 
-Use the official kind quick-start installation instructions:
-
-https://kind.sigs.k8s.io/docs/user/quick-start/
-
-Verify:
+Download the current Istio release using the official installer, then add its `bin` directory to PATH:
 
 ```bash
-kind version
+curl -L https://istio.io/downloadIstio | sh -
 ```
 
-### 5.3 Install Istio CLI
-
-Choose and record an Istio release compatible with the Kubernetes version selected for the POC. Install from the official instructions:
-
-https://istio.io/latest/docs/setup/install/istioctl/
-
-If using the official download script, inspect the script and selected release before executing it. Add the extracted Istio `bin` directory to PATH.
-
-Verify:
+After the download finishes, enter the extracted Istio directory (the directory name begins with `istio-`) and run:
 
 ```bash
+cd istio-*/
+export PATH="$PWD/bin:$PATH"
 istioctl version --remote=false
 ```
 
-### 5.4 Record all versions
+Keep this terminal open so the PATH setting remains active. For a permanent PATH setting, add the extracted Istio `bin` directory to your shell profile. Use the current official installation guide if the download script prints different instructions: https://istio.io/latest/docs/setup/install/istioctl/
+
+**Verify all three tools:**
 
 ```bash
-docker --version
 kubectl version --client
 kind version
 istioctl version --remote=false
 ```
 
-Record the output in the POC execution notes. Do not claim a version was tested unless the command was actually run on that machine.
+Kubernetes package repository details: https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/
+
+### 3.8 Install tools on macOS
+
+If using macOS with Homebrew and Colima, install the Kubernetes tools with:
+
+```bash
+brew install kubectl kind istioctl
+```
+
+Verify:
+
+```bash
+kubectl version --client
+kind version
+istioctl version --remote=false
+```
+
+If Homebrew does not provide an `istioctl` formula for your setup, use the official Istio installation instructions: https://istio.io/latest/docs/setup/install/istioctl/
+
+### 3.9 Final prerequisite check
+
+Run this before creating the kind cluster:
+
+```bash
+docker version
+docker info
+kubectl version --client
+kind version
+istioctl version --remote=false
+```
+
+For Linux/WSL where Docker requires elevated access, use `sudo docker version` and `sudo docker info`.
+
+**Do not continue until the Docker client and server are available and all three Kubernetes tools print their versions.** Record the actual output and versions in your execution notes. Do not report software as installed or tested until you have run the verification commands successfully.
+
+---
 
 ---
 
