@@ -417,9 +417,13 @@ kind delete cluster --name accidion-poc3
 
 ---
 
-## 7. Step 4 — Create namespaces and service identities
+## 7. Step 1 — Create the two cells and deploy the sample workloads
 
-Create the two namespaces:
+In this step, create the two Kubernetes namespaces, give each workload its own ServiceAccount, and deploy the vault HTTP service plus the two test clients.
+
+### 7.1 Create the namespaces
+
+Run:
 
 ```bash
 kubectl create namespace cell-01
@@ -427,7 +431,7 @@ kubectl create namespace vault-cell
 kubectl get namespaces
 ```
 
-Create the three distinct ServiceAccounts:
+### 7.2 Create one ServiceAccount for each workload
 
 ```bash
 kubectl create serviceaccount gateway-service -n cell-01
@@ -442,109 +446,221 @@ kubectl get serviceaccounts -n cell-01
 kubectl get serviceaccounts -n vault-cell
 ```
 
-The service account is important: Istio uses the Kubernetes workload identity to establish the SPIFFE principal used by the authorization rule.
+### 7.3 Deploy the vault service and test clients
+
+The vault uses NGINX as a simple HTTP responder on port 80. The two client pods use a curl image and stay running so you can execute curl commands inside them.
+
+Copy and run this complete manifest:
+
+```bash
+cat <<'EOF' | kubectl apply -f -
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault-service
+  namespace: vault-cell
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vault-service
+  template:
+    metadata:
+      labels:
+        app: vault-service
+    spec:
+      serviceAccountName: vault-service
+      containers:
+        - name: nginx
+          image: nginx:1.27.5-alpine
+          ports:
+            - name: http
+              containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault-service
+  namespace: vault-cell
+spec:
+  selector:
+    app: vault-service
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-service
+  namespace: cell-01
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway-service
+  template:
+    metadata:
+      labels:
+        app: gateway-service
+    spec:
+      serviceAccountName: gateway-service
+      containers:
+        - name: curl
+          image: curlimages/curl:8.12.1
+          command: ["sh", "-c", "sleep 360000"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rogue-service
+  namespace: cell-01
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rogue-service
+  template:
+    metadata:
+      labels:
+        app: rogue-service
+    spec:
+      serviceAccountName: rogue-service
+      containers:
+        - name: curl
+          image: curlimages/curl:8.12.1
+          command: ["sh", "-c", "sleep 360000"]
+EOF
+```
+
+Wait for all three deployments:
+
+```bash
+kubectl rollout status deployment/vault-service -n vault-cell
+kubectl rollout status deployment/gateway-service -n cell-01
+kubectl rollout status deployment/rogue-service -n cell-01
+```
+
+Check the pods and Service:
+
+```bash
+kubectl get pods -n cell-01
+kubectl get pods,services -n vault-cell
+```
+
+### 7.4 Confirm baseline connectivity before applying security
+
+Both clients must reach the vault before any NetworkPolicy or Istio authorization policy is applied. This confirms that the test setup works.
+
+**Gateway baseline:**
+
+```bash
+kubectl exec -n cell-01 deploy/gateway-service -- curl -i --max-time 10 http://vault-service.vault-cell.svc.cluster.local
+```
+
+**Rogue baseline:**
+
+```bash
+kubectl exec -n cell-01 deploy/rogue-service -- curl -i --max-time 10 http://vault-service.vault-cell.svc.cluster.local
+```
+
+**Expected result:** Both requests return HTTP `200 OK` and show the NGINX welcome page.
+
+Do not continue until both baseline requests succeed.
 
 ---
 
-## 8. Step 5 — Deploy the three workloads
+## 8. Step 2 — Apply Layer 1: default-deny Kubernetes NetworkPolicy
 
-Deploy an HTTP responder in `vault-cell` and two curl clients in `cell-01`.
+This layer protects the vault namespace at the network level. It denies ingress to vault pods by default, then permits TCP port 80 from pods in namespace `cell-01`.
 
-The vault workload must have label `app: vault-service` and ServiceAccount `vault-service`. Its Kubernetes Service must be named `vault-service`, expose TCP port 80, and select the vault pod.
+**Important:** Both `gateway-service` and `rogue-service` are in `cell-01`, so both are allowed through this network layer. The next layer, Istio authorization, distinguishes their identities. The kind cluster must have a NetworkPolicy-enforcing CNI such as Calico installed and verified in Step 3 of the cluster setup.
 
-The gateway Deployment must:
-- Be named `gateway-service` in `cell-01`.
-- Use ServiceAccount `gateway-service`.
-- Have label `app: gateway-service`.
-- Run a curl-capable container that stays alive for `kubectl exec`.
+### 8.1 Create and apply the NetworkPolicy
 
-The rogue Deployment must:
-- Be named `rogue-service` in `cell-01`.
-- Use ServiceAccount `rogue-service`.
-- Have label `app: rogue-service`.
-- Run a curl-capable container that stays alive for `kubectl exec`.
-
-Use pinned container image tags, not `latest`. Commit the resulting Deployment and Service manifests in the `kubernetes/` folder.
-
-Verify:
+Run this complete command:
 
 ```bash
-kubectl get deployments,pods -n cell-01
-kubectl get deployments,pods,services -n vault-cell
-```
-
-Wait for all three pods to become Ready.
-
+cat <<'EOF' | kubectl apply -f -
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vault-default-deny-ingress
+  namespace: vault-cell
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
 ---
-
-## 9. Step 6 — Prove baseline connectivity
-
-Before applying either security layer, both clients must reach the vault. This establishes the baseline.
-
-Gateway baseline:
-
-```bash
-kubectl exec -n cell-01 deploy/gateway-service -- \
-  curl -i --max-time 10 \
-  http://vault-service.vault-cell.svc.cluster.local
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cell-01-to-vault
+  namespace: vault-cell
+spec:
+  podSelector:
+    matchLabels:
+      app: vault-service
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cell-01
+      ports:
+        - protocol: TCP
+          port: 80
+EOF
 ```
 
-Rogue baseline:
+### 8.2 Verify the policies
 
 ```bash
-kubectl exec -n cell-01 deploy/rogue-service -- \
-  curl -i --max-time 10 \
-  http://vault-service.vault-cell.svc.cluster.local
-```
-
-Expected before security policies: both requests return HTTP `200`.
-
-Save the actual command output in the execution notes.
-
----
-
-## 10. Step 7 — Layer 1: default-deny NetworkPolicy
-
-Create and commit `kubernetes/network-policy.yaml`.
-
-It must contain:
-
-1. A policy in `vault-cell` selecting all vault-cell pods and declaring ingress isolation with no ingress rules (default deny).
-2. A separate allow policy selecting `app: vault-service`, permitting TCP port 80 only from pods in the namespace whose label is `kubernetes.io/metadata.name: cell-01`.
-
-Apply:
-
-```bash
-kubectl apply -f kubernetes/network-policy.yaml
 kubectl get networkpolicy -n vault-cell
-kubectl describe networkpolicy -n vault-cell
+kubectl describe networkpolicy vault-default-deny-ingress -n vault-cell
+kubectl describe networkpolicy allow-cell-01-to-vault -n vault-cell
 ```
 
-Because both clients are in `cell-01`, both are expected to remain allowed by this network-layer rule. The service-level distinction is made by Istio in the next layer.
+Re-run both client requests from Step 1. Both should still return HTTP `200`, because both clients are in the allowed namespace.
 
-To prove the namespace boundary, create a temporary curl client in a separate test namespace and confirm that it cannot reach the vault. Remove the test namespace after recording the result.
+To prove the namespace boundary, also test from a temporary pod in a different namespace (not `cell-01`). That request must be blocked by the NetworkPolicy. Only count this as evidence if Calico NetworkPolicy enforcement has already been verified.
 
-**Gate:** A timeout/connection failure from the outside namespace is meaningful only after confirming the CNI is enforcing NetworkPolicy. Do not interpret a policy object alone as proof.
+**Gate:** Do not continue until the policies are present and the expected allowed/blocked network paths have been tested.
 
 ---
 
-## 11. Step 8 — Install Istio and enable sidecars
+## 9. Step 3 — Apply Layer 2: Istio STRICT mTLS and workload identity authorization
 
-Install Istio with the requested minimal profile:
+NetworkPolicy allows traffic from the whole `cell-01` namespace. Istio now enforces which workload identity may call the vault: only the gateway ServiceAccount is authorized.
+
+### 9.1 Install Istio
+
+Install the minimal Istio profile:
 
 ```bash
 istioctl install --set profile=minimal -y
+```
+
+Check the Istio control-plane pod:
+
+```bash
 kubectl get pods -n istio-system
 ```
 
-Enable automatic sidecar injection:
+Wait until the Istio control-plane pod is Ready before continuing.
+
+### 9.2 Enable automatic sidecar injection
+
+Label both namespaces:
 
 ```bash
 kubectl label namespace cell-01 istio-injection=enabled --overwrite
 kubectl label namespace vault-cell istio-injection=enabled --overwrite
 ```
 
-Restart the three Deployments so the pods are recreated with sidecars:
+Restart all three deployments so Kubernetes recreates their pods with Istio sidecars:
 
 ```bash
 kubectl rollout restart deployment/gateway-service -n cell-01
@@ -552,7 +668,7 @@ kubectl rollout restart deployment/rogue-service -n cell-01
 kubectl rollout restart deployment/vault-service -n vault-cell
 ```
 
-Wait for rollout:
+Wait for each rollout:
 
 ```bash
 kubectl rollout status deployment/gateway-service -n cell-01
@@ -560,7 +676,7 @@ kubectl rollout status deployment/rogue-service -n cell-01
 kubectl rollout status deployment/vault-service -n vault-cell
 ```
 
-Verify that all three pods show two containers ready (application + `istio-proxy`):
+Verify that each application pod has two ready containers (the application container and `istio-proxy`):
 
 ```bash
 kubectl get pods -n cell-01
@@ -568,75 +684,92 @@ kubectl get pods -n vault-cell
 istioctl proxy-status
 ```
 
-Do not continue until sidecar injection and proxy readiness are confirmed.
+Do not continue unless all three application pods show `2/2` Ready and the proxies are healthy.
 
----
+### 9.3 Enforce STRICT mutual TLS on the vault
 
-## 12. Step 9 — Layer 2: STRICT mTLS and authorization
+Create the PeerAuthentication policy:
 
-Create and commit `istio/peer-authentication.yaml` with a `PeerAuthentication` resource in namespace `vault-cell`, setting:
-
-```yaml
+```bash
+cat <<'EOF' | kubectl apply -f -
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: vault-strict-mtls
+  namespace: vault-cell
 spec:
   mtls:
     mode: STRICT
+EOF
 ```
 
-Apply and verify:
+Verify:
 
 ```bash
-kubectl apply -f istio/peer-authentication.yaml
 kubectl get peerauthentication -n vault-cell
 kubectl describe peerauthentication vault-strict-mtls -n vault-cell
 ```
 
-Create and commit `istio/authorization-policy.yaml` with an `AuthorizationPolicy` selecting only pods labelled `app: vault-service`. Use action `ALLOW` and allow only this principal:
+### 9.4 Allow only the gateway workload identity
 
-```text
-cluster.local/ns/cell-01/sa/gateway-service
-```
-
-Apply and verify:
+Create an AuthorizationPolicy selecting the vault pods and allowing only the gateway ServiceAccount's SPIFFE principal:
 
 ```bash
-kubectl apply -f istio/authorization-policy.yaml
+cat <<'EOF' | kubectl apply -f -
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: vault-access-policy
+  namespace: vault-cell
+spec:
+  selector:
+    matchLabels:
+      app: vault-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/cell-01/sa/gateway-service
+EOF
+```
+
+Verify:
+
+```bash
 kubectl get authorizationpolicy -n vault-cell
 kubectl describe authorizationpolicy vault-access-policy -n vault-cell
 ```
 
-An Istio ALLOW policy is deny-by-default for requests that do not match an ALLOW rule. Do not add a broad allow rule for the namespace or for all authenticated workloads.
+An Istio `ALLOW` policy denies requests to the selected vault workload when the caller does not match an allow rule. Do not add a broad namespace-level allow rule.
 
 ---
 
-## 13. Step 10 — Acceptance tests
+## 10. Step 4 — Run the acceptance tests and prepare the Day 5 demo
 
-### Test 1: unauthorized rogue request must be denied
+Run both tests after NetworkPolicy, sidecar injection, STRICT mTLS and the AuthorizationPolicy are in place.
 
-```bash
-kubectl exec -n cell-01 deploy/rogue-service -- \
-  curl -i --max-time 10 \
-  http://vault-service.vault-cell.svc.cluster.local
-```
+### Test 1 — Unauthorized client must be denied
 
-Expected:
-
-- HTTP `403 Forbidden`.
-- Istio response body/details identify RBAC access denied.
-
-### Test 2: authorized gateway request must succeed
+Run:
 
 ```bash
-kubectl exec -n cell-01 deploy/gateway-service -- \
-  curl -i --max-time 10 \
-  http://vault-service.vault-cell.svc.cluster.local
+kubectl exec -n cell-01 deploy/rogue-service -- curl -i --max-time 10 http://vault-service.vault-cell.svc.cluster.local
 ```
 
-Expected:
+**Expected result:** HTTP `403 Forbidden`. The response should identify an Istio RBAC access-denied decision.
 
-- HTTP `200 OK`.
-- Nginx welcome response.
+### Test 2 — Authorized gateway must succeed
 
-### Inspect final state
+Run:
+
+```bash
+kubectl exec -n cell-01 deploy/gateway-service -- curl -i --max-time 10 http://vault-service.vault-cell.svc.cluster.local
+```
+
+**Expected result:** HTTP `200 OK` and the NGINX welcome page.
+
+### Inspect the final security configuration
 
 ```bash
 kubectl get pods -n cell-01
@@ -648,11 +781,20 @@ istioctl proxy-status
 istioctl analyze
 ```
 
-Record terminal output and the date, OS, architecture, Kubernetes version, kind version, CNI version, and Istio version used for the demo.
+Record the actual terminal output, date, operating system, architecture, Kubernetes version, kind version, Calico version and Istio version. Do not use expected results as if they were observed results.
+
+**Final acceptance criteria:**
+
+- [ ] Both clients reached the vault before security policies were applied.
+- [ ] NetworkPolicy blocks traffic from outside the permitted namespace.
+- [ ] All three workloads have ready Istio sidecars.
+- [ ] Vault STRICT mTLS is active.
+- [ ] Rogue request returns HTTP `403` with RBAC access denied.
+- [ ] Gateway request returns HTTP `200`.
 
 ---
 
-## 14. Ten-minute live demonstration
+## 11. Ten-minute live demonstration
 
 | Time | Demonstration |
 |---|---|
@@ -669,7 +811,7 @@ Keep the terminal output visible during both tests. The demo must be run live ag
 
 ---
 
-## 15. Cleanup
+## 12. Cleanup
 
 When the demo and evidence collection are complete, remove the local kind cluster:
 
@@ -687,7 +829,7 @@ This removes the local POC cluster and its workloads. It does not delete the Git
 
 ---
 
-## 16. Completion checklist
+## 13. Completion checklist
 
 - [ ] Docker Engine/container runtime installed without Docker Desktop.
 - [ ] Runtime version and daemon verified.
