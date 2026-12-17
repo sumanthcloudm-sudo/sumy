@@ -300,9 +300,9 @@ The default kind network plugin (`kindnet`) does not enforce Kubernetes NetworkP
 
 Official Calico guide: https://docs.tigera.io/calico/latest/getting-started/kubernetes/kind
 
-### 6.1 Step 1 — Verify the required tools
+### 6.1 Step 1 — Install and verify the required tools
 
-Open the same terminal where Docker, `kubectl` and `kind` were installed. Run each command separately:
+Open the same terminal where Docker and `kubectl` are installed. The `kind` command must also be installed before you can create a kind cluster.
 
 **1. Check Docker:**
 
@@ -310,9 +310,40 @@ Open the same terminal where Docker, `kubectl` and `kind` were installed. Run ea
 docker info
 ```
 
-Confirm that the output includes server information. If this command fails with a permission error, configure Docker access for your user before continuing. Simply running `sudo docker info` does not make the Docker daemon accessible to the non-root `kind` command.
+Confirm that the output includes Docker server information. If this command fails with a permission error, configure Docker access for your user before continuing. The `kind` command must be able to access the same Docker daemon.
 
-**2. Check kind:**
+**2. Check whether kind is installed:**
+
+```bash
+kind version
+```
+
+If the terminal reports `kind: command not found`, install it before continuing.
+
+For Ubuntu, Debian or WSL2 Ubuntu, install kind with:
+
+```bash
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64) KIND_ARCH=amd64 ;;
+  aarch64|arm64) KIND_ARCH=arm64 ;;
+  *) echo "Unsupported CPU architecture: $ARCH"; exit 1 ;;
+esac
+curl -Lo ./kind "https://kind.sigs.k8s.io/dl/v0.30.0/kind-linux-$KIND_ARCH"
+chmod +x ./kind
+sudo install -o root -g root -m 0755 ./kind /usr/local/bin/kind
+rm ./kind
+```
+
+For macOS with Homebrew, install kind with:
+
+```bash
+brew install kind
+```
+
+For Windows, run the Linux installation commands inside your WSL2 Ubuntu terminal, not in PowerShell.
+
+After installation, verify kind:
 
 ```bash
 kind version
@@ -324,7 +355,9 @@ kind version
 kubectl version --client
 ```
 
-Continue only when all three commands work.
+If `kubectl` is not installed, follow the installation instructions in Section 3.7 (Linux/WSL2) or Section 3.8 (macOS), then return here.
+
+**Ready to continue:** Docker must show server information, `kind version` must print the installed version, and `kubectl version --client` must print the client version. Do not create the cluster until all three checks pass.
 
 ### 6.2 Step 2 — Create the kind configuration file
 
