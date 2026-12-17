@@ -47,7 +47,7 @@ Docker Desktop is **not** required. Use the Docker Engine CLI and daemon with th
 
 The Kubernetes tools (`kubectl`, `kind`, `istioctl`) are installed in the same environment where the Docker CLI is configured. On Windows, that means inside WSL2 Ubuntu, not in a separate PowerShell session.
 
-### 3.1 Windows 10/11 — WSL2 and Docker Engine (no Docker Desktop)
+### 3.1 Windows 10/11 — WSL2 and Docker Engine
 
 Open **PowerShell as Administrator**.
 
