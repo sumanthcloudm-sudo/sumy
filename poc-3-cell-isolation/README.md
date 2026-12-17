@@ -1,12 +1,5 @@
 # AccIDion POC 3 — Zero-Trust Service & Cell Isolation
 
-**POC:** 3 — Zero-Trust Service & Cell Isolation  
-**Architecture references:** AccIDion Whitepaper, Document 11 (Multi-Tenant Architecture) and Document 14 (Security Architecture — DEP-3)  
-**Environment:** Local Kubernetes with `kind`  
-**Cloud spend:** None  
-**Docker Desktop:** Not required  
-**Status:** README and implementation runbook
-
 ---
 
 ## 1. What this POC proves
