@@ -74,29 +74,51 @@ cat /etc/os-release
 uname -m
 ```
 
-Install Docker Engine inside WSL2 Ubuntu:
+Install Docker Engine inside WSL2 Ubuntu.
+
+Follow these steps in the Ubuntu terminal. Copy and run each command block in order.
+
+**Step 1 — Update Ubuntu's package list and install the required tools:**
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y ca-certificates curl
+sudo apt update
+sudo apt install -y ca-certificates curl
+```
 
+**Step 2 — Add Docker's official signing key:**
+
+```bash
 sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
-  -o /etc/apt/keyrings/docker.asc
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 sudo chmod a+r /etc/apt/keyrings/docker.asc
+```
 
+**Step 3 — Add Docker's official software repository:**
+
+Copy this complete block and paste it into Ubuntu:
+
+```bash
 echo "Types: deb
 URIs: https://download.docker.com/linux/ubuntu
 Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
 Components: stable
 Architectures: $(dpkg --print-architecture)
-Signed-By: /etc/apt/keyrings/docker.asc" |
-  sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null
-
-sudo apt-get update
-sudo apt-get install -y docker-ce docker-ce-cli containerd.io \
-  docker-buildx-plugin docker-compose-plugin
+Signed-By: /etc/apt/keyrings/docker.asc" | sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null
 ```
+
+**Step 4 — Refresh the package list so Ubuntu can find Docker:**
+
+```bash
+sudo apt update
+```
+
+**Step 5 — Install Docker Engine and its command-line tools:**
+
+```bash
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+Wait for the installation to finish before moving to the next step.
 
 Start Docker:
 
