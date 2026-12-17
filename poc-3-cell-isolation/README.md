@@ -51,14 +51,9 @@ poc-3-cell-isolation/
 │   ├── gateway-deployment.yaml
 │   ├── rogue-deployment.yaml
 │   └── network-policy.yaml
-├── istio/
-│   ├── peer-authentication.yaml
-│   └── authorization-policy.yaml
-└── scripts/
-    ├── preflight.sh
-    ├── deploy.sh
-    ├── test-isolation.sh
-    └── cleanup.sh
+└── istio/
+    ├── peer-authentication.yaml
+    └── authorization-policy.yaml
 ```
 
 Do not mark the POC complete until these manifests exist, are applied successfully, and the acceptance tests below have been run.
