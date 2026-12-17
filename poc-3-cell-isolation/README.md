@@ -34,32 +34,6 @@ The POC applies two independent security layers:
 
 ---
 
-## 2. Repository contents and deliverables
-
-This README is the POC 3 runbook. The Kubernetes and Istio manifests must be committed alongside it before the repository can be considered a complete deployable POC.
-
-The target folder structure is:
-
-```text
-poc-3-cell-isolation/
-├── README.md
-├── kubernetes/
-│   ├── namespaces.yaml
-│   ├── service-accounts.yaml
-│   ├── vault-deployment.yaml
-│   ├── vault-service.yaml
-│   ├── gateway-deployment.yaml
-│   ├── rogue-deployment.yaml
-│   └── network-policy.yaml
-└── istio/
-    ├── peer-authentication.yaml
-    └── authorization-policy.yaml
-```
-
-Do not mark the POC complete until these manifests exist, are applied successfully, and the acceptance tests below have been run.
-
----
-
 ## 3. Deployment approach by operating system
 
 Docker Desktop is **not** required. Use the Docker Engine CLI and daemon with the following local runtime setup:
