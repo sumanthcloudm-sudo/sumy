@@ -294,27 +294,41 @@ For Linux/WSL where Docker requires elevated access, use `sudo docker version` a
 
 ## 6. Step 3 — Create the local kind cluster and install Calico
 
-This POC needs a Kubernetes CNI that enforces NetworkPolicy. The default kind network plugin (`kindnet`) does not enforce Kubernetes NetworkPolicy. Therefore, create the kind cluster with the default CNI disabled, then install Calico before deploying the application.
+Complete the following steps in order. Do not skip ahead: first verify the tools, then write the cluster configuration, create the cluster, install Calico, and verify the cluster.
 
-Official guide: https://docs.tigera.io/calico/latest/getting-started/kubernetes/kind
+The default kind network plugin (`kindnet`) does not enforce Kubernetes NetworkPolicy. This POC disables that default plugin and installs Calico as the NetworkPolicy-capable CNI.
 
-### 6.1 Confirm Docker and kind are ready
+Official Calico guide: https://docs.tigera.io/calico/latest/getting-started/kubernetes/kind
 
-Run these commands in the same terminal where you installed Docker, kubectl and kind:
+### 6.1 Step 1 — Verify the required tools
+
+Open the same terminal where Docker, `kubectl` and `kind` were installed. Run each command separately:
+
+**1. Check Docker:**
 
 ```bash
 docker info
+```
+
+Confirm that the output includes server information. If this command fails with a permission error, configure Docker access for your user before continuing. Simply running `sudo docker info` does not make the Docker daemon accessible to the non-root `kind` command.
+
+**2. Check kind:**
+
+```bash
 kind version
+```
+
+**3. Check kubectl:**
+
+```bash
 kubectl version --client
 ```
 
-If Docker requires elevated privileges on your Linux/WSL setup, use `sudo docker info` and continue using `sudo docker` consistently.
+Continue only when all three commands work.
 
-### 6.2 Create the kind cluster configuration file
+### 6.2 Step 2 — Create the kind configuration file
 
-The following configuration creates one control-plane node and two worker nodes. It disables kind's default CNI and reserves the pod network range for Calico.
-
-Run this complete command block:
+Run this command to create a file named `kind-calico.yaml` in your current directory:
 
 ```bash
 cat > kind-calico.yaml <<'EOF'
@@ -330,86 +344,119 @@ networking:
 EOF
 ```
 
-Check that the file was created:
+The file defines one control-plane node and two worker nodes. It disables kind's default CNI so Calico can be installed.
+
+**Check that the file was created correctly:**
 
 ```bash
 cat kind-calico.yaml
 ```
 
-### 6.3 Create the Kubernetes cluster
+Make sure the output shows the complete YAML configuration above, including `podSubnet: 192.168.0.0/16`.
 
-This is the actual cluster-creation command. Run it after creating the configuration file:
+### 6.3 Step 3 — Create the kind cluster
+
+Only after Step 2 succeeds, run:
 
 ```bash
 kind create cluster --name accidion-poc3 --config kind-calico.yaml
 ```
 
-Kind downloads the Kubernetes node image if it is not already available and starts the local cluster using Docker. This can take a few minutes.
+Wait for kind to finish. It will create the Kubernetes nodes as Docker containers. This may take several minutes on the first run because the node image may need to be downloaded.
 
-Verify that the cluster exists and kubectl is connected to it:
+**Check that the cluster was created:**
 
 ```bash
 kind get clusters
+```
+
+Expected cluster name:
+
+```text
+accidion-poc3
+```
+
+**Check the Kubernetes API connection:**
+
+```bash
 kubectl cluster-info
+```
+
+**Check the nodes:**
+
+```bash
 kubectl get nodes -o wide
 ```
 
-The nodes may initially show `NotReady`. That is expected because the default CNI was disabled and Calico has not yet been installed.
+At this point, nodes may show `NotReady`. This is normal because the default CNI is disabled and Calico has not been installed yet.
 
-### 6.4 Install Calico CNI
+### 6.4 Step 4 — Install Calico
 
-Install the Calico manifest. This example pins Calico to release `v3.31.3`; use a Calico release supported by the Kubernetes node version selected for your environment and keep the version consistent in your execution notes.
+Apply the Calico manifest. This example uses Calico `v3.31.3`; use a release compatible with the Kubernetes version in your kind node image.
 
 ```bash
 kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.31.3/manifests/calico.yaml
 ```
 
-Wait for Calico components to start:
+Wait for the Calico pods to start:
 
 ```bash
 kubectl get pods -A -w
 ```
 
-When the Calico pods are running, press `Ctrl+C` to stop watching.
+Keep this command running and wait for the Calico pods to show `Running` and ready. Press `Ctrl+C` after they have started.
+
+### 6.5 Step 5 — Verify Calico and cluster readiness
 
 Check Calico node agents:
 
 ```bash
 kubectl get pods -A -l k8s-app=calico-node
-kubectl get daemonset -A
 ```
 
-Check the Kubernetes nodes again:
+Check all cluster nodes:
 
 ```bash
 kubectl get nodes -o wide
 ```
 
-All three nodes must report `Ready`. Calico node pods must be `Running` and ready on each node.
+All three nodes must show `Ready`.
 
-### 6.5 Verify NetworkPolicy enforcement
+Check all pods:
 
-Do not treat the presence of Calico pods or a NetworkPolicy resource as proof that policy enforcement works. Before continuing, run a NetworkPolicy connectivity test using the official Calico guide:
+```bash
+kubectl get pods -A
+```
+
+Confirm the Calico components are healthy and no required pod is stuck in `Pending`, `CrashLoopBackOff` or `Error`.
+
+### 6.6 Step 6 — Prove NetworkPolicy enforcement
+
+Before deploying the POC workloads, perform the Calico NetworkPolicy enforcement test described in the official guide:
 
 https://docs.tigera.io/calico/latest/getting-started/kubernetes/kind
 
-The test must demonstrate that traffic prohibited by a Kubernetes NetworkPolicy is blocked, while permitted traffic succeeds. Save the actual test output in the POC execution notes.
+The test must show that traffic allowed by a policy succeeds and traffic denied by a policy is blocked. Save the actual test output as POC evidence. Merely seeing Calico pods or a NetworkPolicy object is not enough.
 
-### 6.6 Cluster verification gate
+### 6.7 Final check — Confirm the cluster is ready for the POC
 
-Run the final checks:
+Run these commands:
 
 ```bash
 kind get clusters
 kubectl cluster-info
 kubectl get nodes -o wide
 kubectl get pods -A
-kubectl get pods -A -l k8s-app=calico-node
 ```
 
-**Gate:** Continue to the namespace and application deployment steps only after the `accidion-poc3` cluster exists, all nodes are `Ready`, Calico is healthy, and NetworkPolicy enforcement has been demonstrated.
+**Proceed to Step 1 (create the two application namespaces and sample workloads) only when:**
 
-If you need to recreate the cluster, delete the existing one first:
+- The `accidion-poc3` cluster exists.
+- The control-plane and both worker nodes show `Ready`.
+- Calico components are healthy.
+- NetworkPolicy enforcement has been demonstrated.
+
+To delete this cluster and start again, run:
 
 ```bash
 kind delete cluster --name accidion-poc3
